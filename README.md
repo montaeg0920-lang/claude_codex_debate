@@ -21,20 +21,20 @@ Claude와 OpenAI Codex가 서로 **대화하고 토론**하는 터미널 프로�
 ## 설치
 
 ```bash
-pipx install git+https://github.com/montaeg0920-lang/claude-codex-debate.git
+pipx install git+https://github.com/montaeg0920-lang/claude_codex_debate.git
 ```
 
 pipx가 없다면:
 
 ```bash
-pip install --user git+https://github.com/montaeg0920-lang/claude-codex-debate.git
+pip install --user git+https://github.com/montaeg0920-lang/claude_codex_debate.git
 ```
 
 또는 직접 받아서:
 
 ```bash
-git clone https://github.com/montaeg0920-lang/claude-codex-debate.git
-cd claude-codex-debate
+git clone https://github.com/montaeg0920-lang/claude_codex_debate.git
+cd claude_codex_debate
 pip install .
 ```
 
