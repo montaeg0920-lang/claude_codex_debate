@@ -21,6 +21,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,8 @@ C = {"claude": "\033[38;5;208m", "codex": "\033[38;5;39m", "judge": "\033[38;5;2
      "user": "\033[38;5;120m", "dim": "\033[2m", "reset": "\033[0m", "bold": "\033[1m"}
 if not sys.stdout.isatty():
     C = {k: "" for k in C}
+elif os.name == "nt":
+    os.system("")  # Windows 콘솔에서 ANSI 색상 활성화
 
 NAMES = {"claude": "Claude", "codex": "Codex", "user": "사용자", "judge": "심판"}
 
@@ -49,11 +52,24 @@ class Backend:
         return fn(system, prompt).strip()
 
     # ---- CLI ----
+    @staticmethod
+    def _exe(name):
+        # Windows에서 npm 전역 설치 명령은 claude.cmd / codex.cmd 이므로 실제 경로를 찾아 쓴다
+        path = shutil.which(name)
+        if not path:
+            raise RuntimeError(f"'{name}' 명령을 찾을 수 없습니다. 설치 후 터미널을 다시 열어보세요.")
+        return path
+
+    def _run(self, cmd, stdin):
+        return subprocess.run(cmd, input=stdin, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=self.timeout)
+
     def _cli_claude(self, system, prompt):
-        cmd = ["claude", "-p", "--append-system-prompt", system]
+        # 지시사항도 stdin으로 보낸다 (Windows 명령줄 따옴표/특수문자 문제 회피)
+        cmd = [self._exe("claude"), "-p"]
         if self.claude_model:
             cmd += ["--model", self.claude_model]
-        r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=self.timeout)
+        r = self._run(cmd, f"[지시사항]\n{system}\n\n{prompt}")
         if r.returncode != 0:
             raise RuntimeError(f"claude CLI 오류: {r.stderr.strip() or r.stdout.strip()}")
         return r.stdout
@@ -61,13 +77,13 @@ class Backend:
     def _cli_codex(self, system, prompt):
         with tempfile.NamedTemporaryFile("r", suffix=".txt", delete=False) as f:
             out_path = f.name
-        cmd = ["codex", "exec", "--skip-git-repo-check", "-o", out_path]
+        cmd = [self._exe("codex"), "exec", "--skip-git-repo-check", "-o", out_path]
         if self.codex_model:
             cmd += ["-m", self.codex_model]
         cmd.append("-")  # 프롬프트를 stdin으로
         full = f"[지시사항]\n{system}\n\n{prompt}"
         try:
-            r = subprocess.run(cmd, input=full, capture_output=True, text=True, timeout=self.timeout)
+            r = self._run(cmd, full)
             if r.returncode != 0:
                 raise RuntimeError(f"codex CLI 오류: {r.stderr.strip()[-800:]}")
             with open(out_path, encoding="utf-8") as f:
