@@ -237,6 +237,38 @@ def open_path(p):
         pass
 
 
+def find_app_browser():
+    """주소창 없는 '앱 창'으로 띄울 수 있는 브라우저(Edge/Chrome) 경로를 찾는다."""
+    cands = []
+    if os.name == "nt":
+        for env in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+            base = os.environ.get(env)
+            if base:
+                cands += [os.path.join(base, "Microsoft", "Edge", "Application", "msedge.exe"),
+                          os.path.join(base, "Google", "Chrome", "Application", "chrome.exe")]
+    elif sys.platform == "darwin":
+        cands += ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                  "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]
+    for name in ("msedge", "chrome", "google-chrome", "chromium", "chromium-browser"):
+        w = shutil.which(name)
+        if w:
+            cands.append(w)
+    return next((c for c in cands if os.path.isfile(c)), None)
+
+
+def open_window(url):
+    """프로그램 창처럼 연다. 실패하면 일반 브라우저 탭으로."""
+    exe = find_app_browser()
+    if exe:
+        try:
+            subprocess.Popen([exe, f"--app={url}", "--window-size=1200,860"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+        except OSError:
+            pass
+    webbrowser.open(url)
+
+
 def free_port(start=8765):
     for port in range(start, start + 50):
         with socket.socket() as sk:
@@ -260,7 +292,7 @@ def watchdog(server):
     server.shutdown()
 
 
-def serve(open_browser=True):
+def serve(open_browser=True, tab=False):
     # pythonw(창 없는 실행)에서는 stdout이 없으므로 출력 무시
     if sys.stdout is None:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
@@ -273,7 +305,7 @@ def serve(open_browser=True):
     print("브라우저 탭을 닫으면 잠시 후 자동으로 종료됩니다. (지금 끄려면 Ctrl+C)")
     threading.Thread(target=watchdog, args=(server,), daemon=True).start()
     if open_browser:
-        threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+        threading.Timer(0.5, lambda: webbrowser.open(url) if tab else open_window(url)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -573,7 +605,8 @@ $("#folderBtn").onclick = () => fetch("/api/open-folder");
 $("#quitBtn").onclick = async () => {
   if(busy && !confirm("진행 중인 토론이 있습니다. 종료할까요?")) return;
   await post("/api/quit", {}).catch(()=>{});
-  document.body.innerHTML = '<div class="empty" style="margin-top:30vh"><div class="big">👋</div>프로그램을 종료했습니다. 이 탭을 닫아도 됩니다.</div>';
+  document.body.innerHTML = '<div class="empty" style="margin-top:30vh"><div class="big">👋</div>프로그램을 종료했습니다. 이 창을 닫아도 됩니다.</div>';
+  setTimeout(() => window.close(), 800);
 };
 setInterval(() => fetch("/api/ping").catch(()=>{}), 10000);
 fetch("/api/check").then(r => r.json()).then(c => {
