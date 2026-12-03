@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "claude-codex-debate"
+version = "0.1.0"
+description = "Claude와 Codex가 서로 대화하고 토론하는 CLI"
+readme = "README.md"
+requires-python = ">=3.8"
+dependencies = []
+
+[project.scripts]
+ai-debate = "debate:main"
+
+[tool.setuptools]
+py-modules = ["debate"]
