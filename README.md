@@ -40,7 +40,24 @@ pip install .
 
 설치하면 `ai-debate` 명령이 생깁니다.
 
-## 사용법
+## 브라우저 화면으로 쓰기 (추천)
+
+```bash
+ai-debate web
+```
+
+브라우저에 토론 화면이 열립니다. 주제를 입력하고 **시작하기**를 누르면 Claude와 Codex가 차례로 발언합니다.
+기록은 `내 문서 폴더(사용자 폴더)\AI토론기록` 에 자동 저장되고, 탭을 닫으면 잠시 후 자동 종료됩니다.
+
+### 바탕화면 아이콘 만들기 (Windows)
+
+```bash
+ai-debate shortcut
+```
+
+바탕화면과 시작 메뉴에 **AI 토론 (Claude vs Codex)** 아이콘이 생깁니다. 이후엔 더블클릭만 하면 됩니다.
+
+## 터미널에서 쓰기
 
 ```bash
 ai-debate debate "AI가 프로그래머를 대체할 것인가" --rounds 3 --judge
