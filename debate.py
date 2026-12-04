@@ -20,6 +20,7 @@ Claude ↔ Codex 대화/토론 프로그램
 import argparse
 import datetime as dt
 import json
+import time
 import os
 import shutil
 import subprocess
@@ -118,9 +119,11 @@ class Backend:
 
     # ---- MOCK ----
     def _mock_claude(self, system, prompt):
+        time.sleep(0.4)
         return f"(Claude 모의 응답) 기록 {prompt.count('###')}개를 읽고 답합니다."
 
     def _mock_codex(self, system, prompt):
+        time.sleep(0.4)
         return f"(Codex 모의 응답) 기록 {prompt.count('###')}개를 읽고 반박합니다."
 
 

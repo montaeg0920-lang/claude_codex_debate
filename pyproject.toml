@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "claude-codex-debate"
-version = "0.2.0"
+version = "0.3.0"
 description = "Claude와 Codex가 서로 대화하고 토론하는 프로그램 (터미널 + 브라우저 화면)"
 readme = "README.md"
 requires-python = ">=3.8"
@@ -18,4 +18,4 @@ ai-debate-web = "debate_web:serve"
 ai-debate-app = "debate_web:app"
 
 [tool.setuptools]
-py-modules = ["debate", "debate_web"]
+py-modules = ["debate", "debate_web", "qrcode_lib"]

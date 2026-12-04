@@ -9,6 +9,7 @@ Claude ↔ Codex 토론 — 브라우저 화면 버전
 """
 import datetime as dt
 import json
+import secrets
 import os
 import shutil
 import socket
@@ -107,6 +108,33 @@ class Session:
 
 SESSIONS = {}
 STATE = {"last_ping": None, "started": time.time()}
+PHONE = {"server": None, "url": None, "token": secrets.token_urlsafe(9)}
+LOCAL_ADDRS = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+
+def lan_ip():
+    """같은 와이파이의 휴대폰이 접속할 이 컴퓨터의 내부 IP (패킷은 실제로 보내지 않음)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sk:
+        try:
+            sk.connect(("10.255.255.255", 1))
+            return sk.getsockname()[0]
+        except OSError:
+            return None
+
+
+def start_phone_server():
+    if PHONE["server"]:
+        return PHONE["url"]
+    ip = lan_ip()
+    if not ip or ip.startswith("127."):
+        raise RuntimeError("와이파이(네트워크)에 연결되어 있지 않아요.")
+    port = free_port(8780)
+    srv = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    PHONE["server"] = srv
+    PHONE["url"] = f"http://{ip}:{port}/?k={PHONE['token']}"
+    return PHONE["url"]
 
 
 # ───────────────────────── HTTP ─────────────────────────
@@ -132,6 +160,21 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         return json.loads(self.rfile.read(n) or b"{}")
 
+    def _is_local(self):
+        return self.client_address[0] in LOCAL_ADDRS
+
+    def _authorized(self, q):
+        if self._is_local():
+            return True
+        cookie = self.headers.get("Cookie") or ""
+        ok = any(c.strip() == f"k={PHONE['token']}" for c in cookie.split(";"))
+        return ok or q.get("k") == PHONE["token"]
+
+    def _deny(self):
+        self._send(403, "<meta charset=utf-8><p style='font:18px sans-serif;padding:24px'>"
+                        "접속 권한이 없어요. 컴퓨터 화면의 QR코드로 다시 접속해 주세요.</p>",
+                   "text/html; charset=utf-8")
+
     def _session(self, sid):
         s = SESSIONS.get(sid)
         if not s:
@@ -141,9 +184,24 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if not self._authorized(q):
+            return self._deny()
         STATE["last_ping"] = time.time()
+        if u.path == "/" and q.get("k") and not self._is_local():
+            # 첫 접속: 비밀 코드를 쿠키로 저장하고 주소창에서 지운다
+            return self._send(302, "", "text/plain", {
+                "Location": "/", "Set-Cookie": f"k={PHONE['token']}; Path=/; SameSite=Strict; HttpOnly"})
         if u.path == "/":
             return self._send(200, PAGE, "text/html; charset=utf-8")
+        if u.path == "/api/current":
+            if not SESSIONS:
+                return self._json({})
+            s = list(SESSIONS.values())[-1]
+            return self._json({"id": s.id, "busy": s.busy, "cfg": {k: s.cfg.get(k) for k in (
+                "mode", "topic", "rounds", "turns", "judge", "first")}})
+        if u.path == "/qrcode.js":
+            import qrcode_lib
+            return self._send(200, qrcode_lib.JS, "text/javascript; charset=utf-8")
         if u.path == "/api/ping":
             return self._json({"ok": True})
         if u.path == "/api/check":
@@ -160,7 +218,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, md, "text/markdown; charset=utf-8",
                                   {"Content-Disposition": f"attachment; filename*=UTF-8''{name}"})
             return None
-        if u.path == "/api/open-folder":
+        if u.path == "/api/open-folder" and self._is_local():
             SAVE_DIR.mkdir(parents=True, exist_ok=True)
             open_path(SAVE_DIR)
             return self._json({"ok": True})
@@ -168,6 +226,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urlparse(self.path)
+        if not self._authorized({}):
+            return self._deny()
         STATE["last_ping"] = time.time()
         try:
             b = self._body()
@@ -194,7 +254,12 @@ class Handler(BaseHTTPRequestHandler):
                 s.cancel.set()
                 return self._json({"ok": True})
             return None
-        if u.path == "/api/quit":
+        if u.path == "/api/phone" and self._is_local():
+            try:
+                return self._json({"url": start_phone_server()})
+            except Exception as e:  # noqa: BLE001
+                return self._json({"error": str(e)}, 500)
+        if u.path == "/api/quit" and self._is_local():
             self._json({"ok": True})
             threading.Thread(target=lambda: (time.sleep(0.3), os._exit(0)), daemon=True).start()
             return None
@@ -381,7 +446,19 @@ body{background:var(--bg);color:var(--text);font:15px/1.6 system-ui,-apple-syste
 header{display:flex;align-items:center;gap:12px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--panel)}
 header h1{font-size:16px;margin:0;font-weight:650;letter-spacing:-.01em}
 header h1 .c{color:var(--claude)} header h1 .x{color:var(--codex)}
-#status{margin-left:auto;font-size:13px;color:var(--muted)}
+#status{margin-left:auto;font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.hbtn{border:1px solid var(--line);background:var(--bg);color:var(--text);border-radius:8px;padding:6px 10px;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
+#setBtn{display:none}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;padding:16px;z-index:10}
+.modal.on{display:flex}
+.card{background:var(--panel);border-radius:16px;padding:24px;max-width:380px;width:100%;text-align:center}
+.card h2{margin:0 0 6px;font-size:18px}
+.card p{margin:6px 0;color:var(--muted);font-size:13.5px}
+#qr{background:#fff;padding:12px;border-radius:12px;display:inline-block;margin:12px 0}
+#qr img,#qr svg{display:block;width:220px;height:220px}
+#phoneUrl{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;word-break:break-all;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;margin:8px 0}
+.card .btn{margin:4px}
+.card ol{text-align:left;font-size:13.5px;color:var(--muted);padding-left:1.2em;margin:10px 0}
 .wrap{flex:1;display:flex;min-height:0}
 aside{width:300px;flex-shrink:0;border-right:1px solid var(--line);background:var(--panel);padding:18px;overflow:auto}
 main{flex:1;display:flex;flex-direction:column;min-width:0}
@@ -433,7 +510,13 @@ footer{border-top:1px solid var(--line);background:var(--panel);padding:12px cla
 #sayBox input{flex:1}
 @media (max-width:760px){
   .wrap{flex-direction:column}
-  aside{width:auto;border-right:0;border-bottom:1px solid var(--line);max-height:46vh}
+  aside{width:auto;border-right:0;border-bottom:1px solid var(--line);max-height:60vh}
+  body.running aside{display:none}
+  body.running.showset aside{display:block}
+  body.running #setBtn{display:inline-block}
+  header{padding:10px 16px}
+  #log{padding:16px}
+  footer{padding:10px 16px}
   .msg{max-width:100%}
 }
 </style>
@@ -442,7 +525,24 @@ footer{border-top:1px solid var(--line);background:var(--panel);padding:12px cla
 <header>
   <h1><span class="c">Claude</span> vs <span class="x">Codex</span></h1>
   <span id="status">준비됨</span>
+  <button class="hbtn" id="setBtn">⚙ 설정</button>
+  <button class="hbtn" id="phoneBtn" style="display:none">📱 휴대폰 연결</button>
 </header>
+<div class="modal" id="phoneModal">
+  <div class="card">
+    <h2>📱 휴대폰으로 보기</h2>
+    <p>휴대폰 카메라로 QR코드를 찍으세요.</p>
+    <div id="qr"></div>
+    <div id="phoneUrl"></div>
+    <ol>
+      <li>휴대폰과 이 컴퓨터가 <b>같은 와이파이</b>에 있어야 해요.</li>
+      <li>Windows 방화벽 창이 뜨면 <b>허용</b>을 눌러 주세요.</li>
+      <li>이 링크는 비밀번호 역할을 해요. 다른 사람에게 보내지 마세요.</li>
+    </ol>
+    <button class="btn" id="copyUrl">링크 복사</button>
+    <button class="btn" id="closeModal">닫기</button>
+  </div>
+</div>
 <div class="wrap">
 <aside>
   <label>모드</label>
@@ -487,8 +587,10 @@ footer{border-top:1px solid var(--line);background:var(--panel);padding:12px cla
   </footer>
 </main>
 </div>
+<script src="/qrcode.js"></script>
 <script>
 const $ = s => document.querySelector(s);
+const IS_LOCAL = ["127.0.0.1","localhost","[::1]"].includes(location.hostname);
 const NAMES = {claude:"Claude", codex:"Codex", user:"나", judge:"심판"};
 let mode = "debate", sid = null, es = null, busy = false, seen = 0, thinkingEl = null;
 
@@ -558,6 +660,8 @@ function onEvent(ev){
 function status(t){ $("#status").textContent = t; }
 function setBusy(b){
   busy = b;
+  document.body.classList.toggle("running", !!sid);
+  if(b) document.body.classList.remove("showset");
   $("#stopBtn").disabled = !b;
   $("#startBtn").disabled = b;
   $("#sayBtn").disabled = b;
@@ -608,6 +712,54 @@ $("#quitBtn").onclick = async () => {
   document.body.innerHTML = '<div class="empty" style="margin-top:30vh"><div class="big">👋</div>프로그램을 종료했습니다. 이 창을 닫아도 됩니다.</div>';
   setTimeout(() => window.close(), 800);
 };
+$("#setBtn").onclick = () => document.body.classList.toggle("showset");
+
+// 휴대폰 연결 (컴퓨터 화면에서만)
+if(IS_LOCAL){
+  $("#phoneBtn").style.display = "";
+} else {
+  $("#folderBtn").style.display = "none";
+  $("#quitBtn").style.display = "none";
+}
+$("#phoneBtn").onclick = async () => {
+  try{
+    const j = await post("/api/phone", {});
+    $("#phoneUrl").textContent = j.url;
+    if(window.qrcode){
+      const q = qrcode(0, "M"); q.addData(j.url); q.make();
+      $("#qr").innerHTML = q.createSvgTag({cellSize:6, margin:0});
+    } else {
+      $("#qr").textContent = "QR을 불러오지 못했어요. 아래 링크를 휴대폰으로 보내세요.";
+    }
+    $("#phoneModal").classList.add("on");
+  }catch(e){ alert("휴대폰 연결 실패: " + e.message); }
+};
+$("#closeModal").onclick = () => $("#phoneModal").classList.remove("on");
+$("#copyUrl").onclick = () => {
+  const t = $("#phoneUrl").textContent;
+  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(
+    () => $("#copyUrl").textContent = "복사됨 ✓", () => prompt("아래 링크를 복사하세요", t));
+};
+
+// 이미 진행 중인 토론이 있으면 이어서 보기 (휴대폰에서 접속했을 때)
+function attach(cur){
+  const c = cur.cfg;
+  setMode(c.mode);
+  $("#topic").value = c.topic || "";
+  if(c.rounds) $("#rounds").value = c.rounds;
+  if(c.turns) $("#turns").value = c.turns;
+  if(c.judge !== undefined && c.judge !== null) $("#judge").value = c.judge;
+  if(c.first) $("#first").value = c.first;
+  sid = cur.id; seen = 0; $("#log").innerHTML = "";
+  $("#sayBox").style.display = c.mode === "group" ? "flex" : "none";
+  setBusy(cur.busy);
+  listen();
+}
+const syncCurrent = () => fetch("/api/current").then(r => r.json()).then(cur => {
+  if(cur.id && cur.id !== sid) attach(cur);   // 다른 기기에서 새로 시작한 토론도 따라가기
+}).catch(()=>{});
+syncCurrent();
+setInterval(syncCurrent, 4000);
 setInterval(() => fetch("/api/ping").catch(()=>{}), 10000);
 fetch("/api/check").then(r => r.json()).then(c => {
   const miss = ["claude","codex"].filter(k => !c[k]);
